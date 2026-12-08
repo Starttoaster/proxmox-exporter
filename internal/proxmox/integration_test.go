@@ -654,3 +654,102 @@ func TestRetrieveClusterName_NoClusterEntry(t *testing.T) {
 		t.Errorf("expected empty ClusterName when no cluster entry, got %q", ClusterName)
 	}
 }
+
+// A node that is down makes /nodes/{node}/... return an error (PVE answers 595 when it
+// can't proxy to the node). That must not ban the healthy endpoints that relayed it (#121).
+func TestNodeRequestToDownNode_DoesNotBanClients_Integration(t *testing.T) {
+	var counter atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api2/json/nodes/{node}/status", func(w http.ResponseWriter, r *http.Request) {
+		counter.Add(1)
+		w.WriteHeader(595)
+	})
+	mux.HandleFunc("/api2/json/cluster/resources", jsonHandler(integrationClusterResourcesJSON))
+
+	var proxClients []*proxmox.Client
+	for i := 0; i < 3; i++ {
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+		c, err := proxmox.NewClient("test-id", "test-token",
+			proxmox.WithBaseURL(server.URL+"/"),
+			proxmox.WithHTTPClient(&http.Client{}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxClients = append(proxClients, c)
+	}
+	clients = map[string]wrappedClient{
+		"pve01": {client: proxClients[0]},
+		"pve02": {client: proxClients[1]},
+		"pve03": {client: proxClients[2]},
+	}
+	cash = cache.New(24*time.Second, 5*time.Second)
+	t.Cleanup(func() {
+		clients = nil
+		cash = nil
+	})
+
+	if _, err := GetNodeStatus("pve03"); err == nil {
+		t.Fatal("expected error for a down node")
+	}
+	if counter.Load() != 1 {
+		t.Errorf("expected 1 request (no failover for a node-side error), got %d", counter.Load())
+	}
+	if GetBannedClientCount() != 0 {
+		t.Errorf("expected no banned clients, got %d", GetBannedClientCount())
+	}
+
+	// Cluster-wide requests keep working
+	if _, err := GetClusterResources(); err != nil {
+		t.Errorf("expected cluster resources to succeed, got: %v", err)
+	}
+}
+
+// An endpoint that can't be reached at all is still banned on node-scoped requests,
+// and the next endpoint is tried
+func TestNodeRequestUnreachableEndpoint_BansAndFailsOver_Integration(t *testing.T) {
+	workingMux := http.NewServeMux()
+	workingMux.HandleFunc("/api2/json/nodes/{node}/status", jsonHandler(integrationNodeStatusJSON))
+	workingServer := httptest.NewServer(workingMux)
+	t.Cleanup(workingServer.Close)
+
+	deadServer := httptest.NewServer(http.NewServeMux())
+	deadURL := deadServer.URL
+	deadServer.Close()
+
+	workingClient, err := proxmox.NewClient("test-id", "test-token",
+		proxmox.WithBaseURL(workingServer.URL+"/"),
+		proxmox.WithHTTPClient(&http.Client{}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadClient, err := proxmox.NewClient("test-id", "test-token",
+		proxmox.WithBaseURL(deadURL+"/"),
+		proxmox.WithHTTPClient(&http.Client{}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Run several times so map iteration order tries the dead client first at least once
+	for i := 0; i < 20; i++ {
+		clients = map[string]wrappedClient{
+			"working": {client: workingClient},
+			"dead":    {client: deadClient},
+		}
+		cash = cache.New(24*time.Second, 5*time.Second)
+
+		if _, err := GetNodeStatus("node1"); err != nil {
+			t.Fatalf("expected failover to the working client, got: %v", err)
+		}
+		if clients["working"].banned {
+			t.Fatal("working client should not be banned")
+		}
+	}
+	t.Cleanup(func() {
+		clients = nil
+		cash = nil
+	})
+}
