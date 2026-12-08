@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/patrickmn/go-cache"
 	proxmox "github.com/starttoaster/go-proxmox"
@@ -22,26 +23,11 @@ func GetNodeStatus(name string) (*proxmox.GetNodeStatusResponse, error) {
 	}
 
 	// Make request if not found in cache
-	var err error
-	for clientName, c := range clients {
-		// Check if client was banned, skip if is
-		if c.banned {
-			continue
-		}
-
-		node, _, err = c.client.Nodes.GetNodeStatus(name)
-		if err == nil {
-			break
-		} else {
-			banClient(clientName, c)
-		}
-	}
+	node, err := doRequest(scopeNode, "node status", func(c *proxmox.Client) (*proxmox.GetNodeStatusResponse, *http.Response, error) {
+		return c.Nodes.GetNodeStatus(name)
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if node == nil {
-		return nil, fmt.Errorf("request to get node status was not successful. It's possible all clients are banned")
 	}
 
 	// Update cache
@@ -64,26 +50,11 @@ func GetNodeDisksList(name string) (*proxmox.GetNodeDisksListResponse, error) {
 	}
 
 	// Make request if not found in cache
-	var err error
-	for clientName, c := range clients {
-		// Check if client was banned, skip if is
-		if c.banned {
-			continue
-		}
-
-		disks, _, err = c.client.Nodes.GetNodeDisksList(name)
-		if err == nil {
-			break
-		} else {
-			banClient(clientName, c)
-		}
-	}
+	disks, err := doRequest(scopeNode, "node disks", func(c *proxmox.Client) (*proxmox.GetNodeDisksListResponse, *http.Response, error) {
+		return c.Nodes.GetNodeDisksList(name)
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if disks == nil {
-		return nil, fmt.Errorf("request to get node disks was not successful. It's possible all clients are banned")
 	}
 
 	// Update per-node cache since we have it
@@ -106,26 +77,11 @@ func GetNodeCertificatesInfo(name string) (*proxmox.GetNodeCertificatesInfoRespo
 	}
 
 	// Make request if not found in cache
-	var err error
-	for clientName, c := range clients {
-		// Check if client was banned, skip if is
-		if c.banned {
-			continue
-		}
-
-		certs, _, err = c.client.Nodes.GetNodeCertificatesInfo(name)
-		if err == nil {
-			break
-		} else {
-			banClient(clientName, c)
-		}
-	}
+	certs, err := doRequest(scopeNode, "node certificates", func(c *proxmox.Client) (*proxmox.GetNodeCertificatesInfoResponse, *http.Response, error) {
+		return c.Nodes.GetNodeCertificatesInfo(name)
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if certs == nil {
-		return nil, fmt.Errorf("request to get node certificates was not successful. It's possible all clients are banned")
 	}
 
 	// Update per-node cache since we have it
@@ -151,26 +107,11 @@ func GetQemuSnapshots(nodeName string, vmID int) (*proxmox.GetQemuSnapshotsRespo
 	}
 
 	// Make request if not found in cache
-	var err error
-	for clientName, c := range clients {
-		// Check if client was banned, skip if is
-		if c.banned {
-			continue
-		}
-
-		out, _, err = c.client.Nodes.GetQemuSnapshots(nodeName, vmID)
-		if err == nil {
-			break
-		} else {
-			banClient(clientName, c)
-		}
-	}
+	out, err := doRequest(scopeNode, "qemu snapshots", func(c *proxmox.Client) (*proxmox.GetQemuSnapshotsResponse, *http.Response, error) {
+		return c.Nodes.GetQemuSnapshots(nodeName, vmID)
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if out == nil {
-		return nil, fmt.Errorf("request to get qemu snapshots was not successful. It's possible all clients are banned")
 	}
 
 	// Update per-node cache since we have it
@@ -196,26 +137,11 @@ func GetLxcSnapshots(nodeName string, vmID int) (*proxmox.GetLxcSnapshotsRespons
 	}
 
 	// Make request if not found in cache
-	var err error
-	for clientName, c := range clients {
-		// Check if client was banned, skip if is
-		if c.banned {
-			continue
-		}
-
-		out, _, err = c.client.Nodes.GetLxcSnapshots(nodeName, vmID)
-		if err == nil {
-			break
-		} else {
-			banClient(clientName, c)
-		}
-	}
+	out, err := doRequest(scopeNode, "LXC snapshots", func(c *proxmox.Client) (*proxmox.GetLxcSnapshotsResponse, *http.Response, error) {
+		return c.Nodes.GetLxcSnapshots(nodeName, vmID)
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if out == nil {
-		return nil, fmt.Errorf("request to get LXC snapshots was not successful. It's possible all clients are banned")
 	}
 
 	// Update per-node cache since we have it

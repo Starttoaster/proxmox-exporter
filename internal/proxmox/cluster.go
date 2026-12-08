@@ -1,7 +1,7 @@
 package proxmox
 
 import (
-	"fmt"
+	"net/http"
 
 	"github.com/patrickmn/go-cache"
 	proxmox "github.com/starttoaster/go-proxmox"
@@ -22,26 +22,11 @@ func GetClusterStatus() (*proxmox.GetClusterStatusResponse, error) {
 	}
 
 	// Make request if not found in cache
-	var err error
-	for clientName, c := range clients {
-		// Check if client was banned, skip if is
-		if c.banned {
-			continue
-		}
-
-		cluster, _, err = c.client.Cluster.GetClusterStatus()
-		if err == nil {
-			break
-		} else {
-			banClient(clientName, c)
-		}
-	}
+	cluster, err := doRequest(scopeCluster, "cluster status", func(c *proxmox.Client) (*proxmox.GetClusterStatusResponse, *http.Response, error) {
+		return c.Cluster.GetClusterStatus()
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if cluster == nil {
-		return nil, fmt.Errorf("request to get cluster status was not successful. It's possible all clients are banned")
 	}
 
 	// Update cache
@@ -64,26 +49,11 @@ func GetClusterResources() (*proxmox.GetClusterResourcesResponse, error) {
 	}
 
 	// Make request if not found in cache
-	var err error
-	for clientName, c := range clients {
-		// Check if client was banned, skip if is
-		if c.banned {
-			continue
-		}
-
-		resources, _, err = c.client.Cluster.GetClusterResources()
-		if err == nil {
-			break
-		} else {
-			banClient(clientName, c)
-		}
-	}
+	resources, err := doRequest(scopeCluster, "cluster resources", func(c *proxmox.Client) (*proxmox.GetClusterResourcesResponse, *http.Response, error) {
+		return c.Cluster.GetClusterResources()
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if resources == nil {
-		return nil, fmt.Errorf("request to get cluster resources was not successful. It's possible all clients are banned")
 	}
 
 	// Update cache

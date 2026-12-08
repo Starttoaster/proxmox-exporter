@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/patrickmn/go-cache"
@@ -19,6 +20,7 @@ var (
 	ClusterName string
 
 	clients     map[string]wrappedClient
+	clientsMu   sync.RWMutex
 	banDuration = time.Duration(1 * time.Minute)
 	cash        *cache.Cache
 )
@@ -47,7 +49,7 @@ func Init(endpoints []string, tokenID, token string, tlsVerify bool) error {
 	}
 
 	// Make and init proxmox client map
-	clients = make(map[string]wrappedClient)
+	newClients := make(map[string]wrappedClient)
 	for _, endpoint := range endpoints {
 		// Parse URL for hostname
 		parsedURL, err := url.Parse(endpoint)
@@ -67,10 +69,14 @@ func Init(endpoints []string, tokenID, token string, tlsVerify bool) error {
 		}
 
 		// Add client to map
-		clients[hostname] = wrappedClient{
+		newClients[hostname] = wrappedClient{
 			client: c,
 		}
 	}
+
+	clientsMu.Lock()
+	clients = newClients
+	clientsMu.Unlock()
 
 	// init cache -- at longest, cache will live for 29 seconds
 	// which should ensure metrics are updated if scraping in 30 second intervals
@@ -109,11 +115,24 @@ func retrieveClusterName() {
 	}
 }
 
+// snapshotClients returns a copy of the client map, so callers can iterate it
+// and make (slow) API requests without holding the lock
+func snapshotClients() map[string]wrappedClient {
+	clientsMu.RLock()
+	defer clientsMu.RUnlock()
+
+	out := make(map[string]wrappedClient, len(clients))
+	for name, c := range clients {
+		out[name] = c
+	}
+	return out
+}
+
 // refreshClientBans iterates over the configured clients and checks if their ban is still valid over time
 func refreshClientBans() {
 	for {
 		// Loop through clients from client map
-		for name, c := range clients {
+		for name, c := range snapshotClients() {
 			// Check if the client is banned -- if banned we need to check if the client's banUntil time has expired
 			if c.banned && time.Now().After(c.bannedUntil) {
 				// If the ban expired, make a request, see if it succeeds, and unban it if successful. Increase the ban timer if not
@@ -121,9 +140,7 @@ func refreshClientBans() {
 				if err == nil {
 					// Unban client - request successful
 					log.Logger.Debug("unbanning client, test request successful", "name", name)
-					clients[name] = wrappedClient{
-						client: c.client,
-					}
+					unbanClient(name, c)
 					continue
 				} else {
 					// Re-up ban timer - request failed
@@ -141,9 +158,20 @@ func refreshClientBans() {
 // banClient bans a client for the defined duration
 func banClient(name string, c wrappedClient) {
 	log.Logger.Debug("banning client", "name", name, "duration", banDuration)
+	clientsMu.Lock()
+	defer clientsMu.Unlock()
 	clients[name] = wrappedClient{
 		client:      c.client,
 		banned:      true,
 		bannedUntil: time.Now().Add(banDuration),
+	}
+}
+
+// unbanClient lifts a client's ban
+func unbanClient(name string, c wrappedClient) {
+	clientsMu.Lock()
+	defer clientsMu.Unlock()
+	clients[name] = wrappedClient{
+		client: c.client,
 	}
 }
