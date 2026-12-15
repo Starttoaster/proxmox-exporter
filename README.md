@@ -39,7 +39,7 @@ For help making an API token, see [Make an API Token](#make-an-api-token).
 
 ### Docker
 
-You can run proxmox-exporter in docker. You will need to set at minimum the `PROXMOX_EXPORTER_PROXMOX_ENDPOINTS`, `PROXMOX_EXPORTER_PROXMOX_TOKEN`, and `PROXMOX_EXPORTER_PROXMOX_TOKEN_ID` fields. You can also set `PROXMOX_EXPORTER_PROXMOX_API_INSECURE` to `true` to allow insecure connections to the API server(s). You can set `PROXMOX_EXPORTER_LOG_LEVEL` to `debug` to get more verbose logging.
+You can run proxmox-exporter in docker. You will need to set at minimum the `PROXMOX_EXPORTER_PROXMOX_ENDPOINTS`, `PROXMOX_EXPORTER_PROXMOX_TOKEN`, and `PROXMOX_EXPORTER_PROXMOX_TOKEN_ID` fields. `PROXMOX_EXPORTER_PROXMOX_TOKEN` and `PROXMOX_EXPORTER_PROXMOX_TOKEN_ID` also accept a `file://` path (e.g. `file:///run/secrets/proxmox_token`) for docker secrets; the file's contents are used with surrounding whitespace trimmed. You can also set `PROXMOX_EXPORTER_PROXMOX_API_INSECURE` to `true` to allow insecure connections to the API server(s). You can set `PROXMOX_EXPORTER_LOG_LEVEL` to `debug` to get more verbose logging.
 
 ```bash
 docker run --name proxmox-exporter \
