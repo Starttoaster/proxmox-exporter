@@ -21,6 +21,10 @@ config:
   # Set to 'true' if the API server's TLS can not be verified
   api_insecure: 'false'
 
+  # optional: Timeout for each Proxmox API request (5s by default)
+  # Keep it below your Prometheus scrape timeout
+  # api_timeout: '5s'
+
   # Set to your actual API server URL(s). Can be one, or multiple separated by commas
   # Ex: https://x:8006/,https://y:8006/,https://z:8006/
   # Ends up in PROXMOX_EXPORTER_PROXMOX_ENDPOINTS

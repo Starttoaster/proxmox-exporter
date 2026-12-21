@@ -3,6 +3,7 @@ package proxmox
 import (
 	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,22 +32,18 @@ type wrappedClient struct {
 	bannedUntil time.Time
 }
 
-// Init constructs a proxmox API client for this package taking in a token
-func Init(endpoints []string, tokenID, token string, tlsVerify bool) error {
+// Init constructs a proxmox API client for this package taking in a token.
+// timeout bounds each API request, so an unreachable endpoint or node can't stall a scrape.
+func Init(endpoints []string, tokenID, token string, tlsVerify bool, timeout time.Duration) error {
 	// Fail early if endpoints slice is 0 length
 	if len(endpoints) == 0 {
 		return fmt.Errorf("no Proxmox API endpoints supplied")
 	}
-
-	// Define http client, for optional insecure API endpoints
-	httpClient := http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: tlsVerify,
-				MinVersion:         tls.VersionTLS13,
-			},
-		},
+	if timeout <= 0 {
+		return fmt.Errorf("proxmox API timeout must be greater than 0, got %s", timeout)
 	}
+
+	httpClient := newHTTPClient(tlsVerify, timeout)
 
 	// Make and init proxmox client map
 	newClients := make(map[string]wrappedClient)
@@ -62,7 +59,7 @@ func Init(endpoints []string, tokenID, token string, tlsVerify bool) error {
 		log.Logger.Debug("Creating Proxmox client", "endpoint", endpoint, "hostname", hostname)
 		c, err := proxmox.NewClient(tokenID, token,
 			proxmox.WithBaseURL(endpoint),
-			proxmox.WithHTTPClient(&httpClient),
+			proxmox.WithHTTPClient(httpClient),
 		)
 		if err != nil {
 			return fmt.Errorf("error creating API client for exporter: %w", err)
@@ -89,6 +86,28 @@ func Init(endpoints []string, tokenID, token string, tlsVerify bool) error {
 	retrieveClusterName()
 
 	return nil
+}
+
+// newHTTPClient builds the HTTP client shared by all Proxmox API clients.
+//
+// timeout bounds a whole request. Connecting gets half of it, so a dial that fails surfaces as a dial
+// error (an unreachable endpoint) rather than as the overall timeout (an endpoint that is slow to
+// answer, e.g. because it is waiting on another node). doRequest treats the two differently.
+func newHTTPClient(tlsInsecure bool, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   timeout / 2,
+		KeepAlive: 30 * time.Second,
+	}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: dialer.DialContext,
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: tlsInsecure,
+				MinVersion:         tls.VersionTLS13,
+			},
+		},
+	}
 }
 
 func retrieveClusterName() {

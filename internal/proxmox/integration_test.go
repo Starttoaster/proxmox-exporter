@@ -753,3 +753,113 @@ func TestNodeRequestUnreachableEndpoint_BansAndFailsOver_Integration(t *testing.
 		cash = nil
 	})
 }
+
+// stallingHandler never answers; it returns once the client gives up on the request
+func stallingHandler(counter *atomic.Int32) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if counter != nil {
+			counter.Add(1)
+		}
+		<-r.Context().Done()
+	}
+}
+
+// An endpoint that accepts a node-scoped request but never answers is most likely waiting on the
+// target node. The request must time out, without banning the endpoint or trying the others (#121).
+func TestNodeRequestTimesOut_DoesNotBanClients_Integration(t *testing.T) {
+	var counter atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api2/json/nodes/{node}/status", stallingHandler(&counter))
+
+	timeout := 200 * time.Millisecond
+	newClients := map[string]wrappedClient{}
+	for _, name := range []string{"pve01", "pve02", "pve03"} {
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+		c, err := proxmox.NewClient("test-id", "test-token",
+			proxmox.WithBaseURL(server.URL+"/"),
+			proxmox.WithHTTPClient(newHTTPClient(false, timeout)),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newClients[name] = wrappedClient{client: c}
+	}
+	clients = newClients
+	cash = cache.New(24*time.Second, 5*time.Second)
+	t.Cleanup(func() {
+		clients = nil
+		cash = nil
+	})
+
+	start := time.Now()
+	if _, err := GetNodeStatus("pve03"); err == nil {
+		t.Fatal("expected error for a node that never answers")
+	}
+	if elapsed := time.Since(start); elapsed > 2*timeout {
+		t.Errorf("expected the request to give up after ~%s, took %s", timeout, elapsed)
+	}
+	if counter.Load() != 1 {
+		t.Errorf("expected 1 request (no failover for a node-side timeout), got %d", counter.Load())
+	}
+	if GetBannedClientCount() != 0 {
+		t.Errorf("expected no banned clients, got %d", GetBannedClientCount())
+	}
+}
+
+// A cluster-scoped request to an endpoint that never answers times out, bans that endpoint,
+// and is served by the next one
+func TestClusterRequestTimesOut_BansAndFailsOver_Integration(t *testing.T) {
+	workingMux := http.NewServeMux()
+	workingMux.HandleFunc("/api2/json/cluster/resources", jsonHandler(integrationClusterResourcesJSON))
+	workingServer := httptest.NewServer(workingMux)
+	t.Cleanup(workingServer.Close)
+
+	stalledMux := http.NewServeMux()
+	stalledMux.HandleFunc("/api2/json/cluster/resources", stallingHandler(nil))
+	stalledServer := httptest.NewServer(stalledMux)
+	t.Cleanup(stalledServer.Close)
+
+	timeout := 200 * time.Millisecond
+	workingClient, err := proxmox.NewClient("test-id", "test-token",
+		proxmox.WithBaseURL(workingServer.URL+"/"),
+		proxmox.WithHTTPClient(newHTTPClient(false, timeout)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalledClient, err := proxmox.NewClient("test-id", "test-token",
+		proxmox.WithBaseURL(stalledServer.URL+"/"),
+		proxmox.WithHTTPClient(newHTTPClient(false, timeout)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		clients = nil
+		cash = nil
+	})
+
+	// Run several times so map iteration order tries the stalled client first at least once
+	stalledTried := false
+	for i := 0; i < 20; i++ {
+		clients = map[string]wrappedClient{
+			"working": {client: workingClient},
+			"stalled": {client: stalledClient},
+		}
+		cash = cache.New(24*time.Second, 5*time.Second)
+
+		if _, err := GetClusterResources(); err != nil {
+			t.Fatalf("expected failover to the working client, got: %v", err)
+		}
+		if clients["working"].banned {
+			t.Fatal("working client should not be banned")
+		}
+		if clients["stalled"].banned {
+			stalledTried = true
+		}
+	}
+	if !stalledTried {
+		t.Error("expected the stalled client to be tried and banned at least once")
+	}
+}

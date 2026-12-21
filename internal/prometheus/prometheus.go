@@ -1,6 +1,7 @@
 package prometheus
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -298,11 +299,25 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(c.clusterMemTotal, prometheus.GaugeValue, float64(clusterMem))
 	ch <- prometheus.MustNewConstMetric(c.clusterMemAlloc, prometheus.GaugeValue, float64(clusterMemAlloc))
 
-	// Per-node API calls for data not available in cluster resources (disk SMART, certs, PVE version)
+	// Per-node API calls for data not available in cluster resources (disk SMART, certs, PVE version),
+	// plus guest snapshots. Nodes that aren't online can't answer, so their guests' snapshots are skipped.
+	online := make(map[string]bool, len(onlineNodes))
+	for _, nodeName := range onlineNodes {
+		online[nodeName] = true
+	}
+	for _, guests := range []map[string][]snapshotTarget{vmMetrics.snapshotTargets, lxcMetrics.snapshotTargets} {
+		for nodeName, targets := range guests {
+			if !online[nodeName] {
+				logger.Logger.Debug("skipping snapshot metrics for guests on a node that isn't online", "node", nodeName, "guests", len(targets))
+			}
+		}
+	}
+
 	var wg sync.WaitGroup
 	for _, nodeName := range onlineNodes {
 		wg.Add(1)
-		go c.collectNodeSpecificMetrics(ch, nodeName, &wg)
+		snapshotTargets := slices.Concat(vmMetrics.snapshotTargets[nodeName], lxcMetrics.snapshotTargets[nodeName])
+		go c.collectNodeSpecificMetrics(ch, nodeName, snapshotTargets, &wg)
 	}
 	wg.Wait()
 }

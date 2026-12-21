@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,7 +121,7 @@ func initProxmoxForIntegration(t *testing.T, serverURL string) {
 		wrappedProxmox.ClusterName = oldClusterName
 	})
 
-	err := wrappedProxmox.Init([]string{serverURL}, "test-id", "test-token", true)
+	err := wrappedProxmox.Init([]string{serverURL}, "test-id", "test-token", true, 5*time.Second)
 	if err != nil {
 		t.Fatalf("failed to init proxmox: %v", err)
 	}
@@ -595,5 +596,88 @@ func TestCollect_Integration_StorageLabels(t *testing.T) {
 	}
 	if !foundLocal {
 		t.Error("local storage on node1 not found")
+	}
+}
+
+// node1 is online but never answers node-scoped requests (e.g. its management interface is down),
+// and node3 is offline. A scrape must spend about one request timeout on node1, none on node3,
+// and still return node2's metrics (#121).
+func TestCollect_UnreachableAndOfflineNodes_Integration(t *testing.T) {
+	oldCfg := cfg
+	cfg = Config{EnableSnapshotMetrics: true}
+	defer func() { cfg = oldCfg }()
+
+	const clusterResources = `{
+	"data": [
+		{"id": "node/node1", "node": "node1", "type": "node", "status": "online", "maxcpu": 8, "maxmem": 16384000000},
+		{"id": "node/node2", "node": "node2", "type": "node", "status": "online", "maxcpu": 16, "maxmem": 32768000000},
+		{"id": "node/node3", "node": "node3", "type": "node", "status": "offline"},
+		{"id": "qemu/100", "node": "node1", "type": "qemu", "status": "running", "name": "vm-a", "vmid": 100, "template": 0},
+		{"id": "qemu/102", "node": "node1", "type": "qemu", "status": "running", "name": "vm-b", "vmid": 102, "template": 0},
+		{"id": "lxc/200", "node": "node1", "type": "lxc", "status": "running", "name": "ct-a", "vmid": 200},
+		{"id": "qemu/101", "node": "node2", "type": "qemu", "status": "running", "name": "vm-c", "vmid": 101, "template": 0},
+		{"id": "qemu/300", "node": "node3", "type": "qemu", "status": "unknown", "name": "vm-d", "vmid": 300, "template": 0}
+	]
+}`
+
+	healthy := setupIntegrationMux(true)
+	var node1Requests, node3Requests atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api2/json/cluster/resources", intJSONHandler(clusterResources))
+	mux.HandleFunc("/api2/json/nodes/{node}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("node") {
+		case "node1":
+			node1Requests.Add(1)
+			<-r.Context().Done()
+		case "node3":
+			node3Requests.Add(1)
+			w.WriteHeader(595)
+		default:
+			healthy.ServeHTTP(w, r)
+		}
+	})
+	mux.Handle("/", healthy)
+	server := httptest.NewTLSServer(mux)
+	defer server.Close()
+
+	oldClusterName := wrappedProxmox.ClusterName
+	t.Cleanup(func() { wrappedProxmox.ClusterName = oldClusterName })
+	timeout := 300 * time.Millisecond
+	if err := wrappedProxmox.Init([]string{server.URL}, "test-id", "test-token", true, timeout); err != nil {
+		t.Fatalf("failed to init proxmox: %v", err)
+	}
+
+	c := NewCollector()
+	ch := make(chan prometheus.Metric, 1000)
+	start := time.Now()
+	c.Collect(ch)
+	elapsed := time.Since(start)
+	metrics := drainMetrics(ch)
+
+	if elapsed > 2*timeout {
+		t.Errorf("expected the scrape to take about one timeout (%s), took %s", timeout, elapsed)
+	}
+	if n := node1Requests.Load(); n != 1 {
+		t.Errorf("expected 1 request to the unreachable node, got %d", n)
+	}
+	if n := node3Requests.Load(); n != 0 {
+		t.Errorf("expected no requests to the offline node, got %d", n)
+	}
+	if wrappedProxmox.GetBannedClientCount() != 0 {
+		t.Errorf("expected no banned clients, got %d", wrappedProxmox.GetBannedClientCount())
+	}
+
+	// node2 is healthy, so its per-node and snapshot metrics are still there
+	versions := findByDesc(metrics, c.nodeVersion)
+	if len(versions) != 1 || getMetricLabels(versions[0])["node"] != "node2" {
+		t.Errorf("expected a version metric for node2 only, got %d metrics", len(versions))
+	}
+	snapshots := findByDesc(metrics, c.guestSnapshotsCount)
+	if len(snapshots) != 1 || getMetricLabels(snapshots[0])["vmid"] != "101" {
+		t.Errorf("expected snapshot metrics for node2's guest only, got %d metrics", len(snapshots))
+	}
+	// node_up is still reported for every node, from cluster resources
+	if n := countByDesc(metrics, c.nodeUp); n != 3 {
+		t.Errorf("nodeUp: expected 3, got %d", n)
 	}
 }
