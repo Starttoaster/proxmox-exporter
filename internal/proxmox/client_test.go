@@ -12,16 +12,23 @@ func init() {
 }
 
 func TestInit_NoEndpoints(t *testing.T) {
-	err := Init([]string{}, "tokenid", "token", false)
+	err := Init([]string{}, "tokenid", "token", false, 5*time.Second)
 	if err == nil {
 		t.Fatal("expected error when no endpoints supplied")
 	}
 }
 
 func TestInit_EmptySlice(t *testing.T) {
-	err := Init(nil, "tokenid", "token", false)
+	err := Init(nil, "tokenid", "token", false, 5*time.Second)
 	if err == nil {
 		t.Fatal("expected error when nil endpoints supplied")
+	}
+}
+
+func TestInit_NonPositiveTimeout(t *testing.T) {
+	err := Init([]string{"https://localhost:8006/"}, "tokenid", "token", false, 0)
+	if err == nil {
+		t.Fatal("expected error when timeout is 0")
 	}
 }
 

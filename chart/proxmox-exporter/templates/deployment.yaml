@@ -50,6 +50,10 @@ spec:
               value: '{{ .Values.config.log_level }}'
             - name: PROXMOX_EXPORTER_PROXMOX_API_INSECURE
               value: '{{ .Values.config.api_insecure }}'
+            {{- if .Values.config.api_timeout }}
+            - name: PROXMOX_EXPORTER_PROXMOX_API_TIMEOUT
+              value: '{{ .Values.config.api_timeout }}'
+            {{- end }}
             {{- if .Values.config.endpoints }}
             - name: PROXMOX_EXPORTER_PROXMOX_ENDPOINTS
               value: '{{ .Values.config.endpoints }}'

@@ -15,13 +15,25 @@ import (
 type collectGuestMetricsResponse struct {
 	cpusPerNode map[string]int
 	memPerNode  map[string]int
+	// snapshotTargets lists, per node, the guests to collect snapshot metrics for.
+	// They're collected with that node's other per-node requests. Empty when snapshot metrics are disabled.
+	snapshotTargets map[string][]snapshotTarget
+}
+
+// snapshotTarget is a guest whose snapshot metrics should be collected
+type snapshotTarget struct {
+	guestType string // "qemu" or "lxc"
+	name      string
+	vmid      proxmox.IntOrString
+	tags      string
 }
 
 // collectVirtualMachineMetrics processes qemu entries from cluster resources
 func (c *Collector) collectVirtualMachineMetrics(ch chan<- prometheus.Metric, vms []proxmox.GetClusterResourcesData) *collectGuestMetricsResponse {
 	res := &collectGuestMetricsResponse{
-		cpusPerNode: make(map[string]int),
-		memPerNode:  make(map[string]int),
+		cpusPerNode:     make(map[string]int),
+		memPerNode:      make(map[string]int),
+		snapshotTargets: make(map[string][]snapshotTarget),
 	}
 	for _, vm := range vms {
 		name := ""
@@ -56,23 +68,24 @@ func (c *Collector) collectVirtualMachineMetrics(ch chan<- prometheus.Metric, vm
 		}
 
 		if cfg.EnableSnapshotMetrics {
-			c.collectQemuSnapshotMetrics(ch, vm.Node, name, vmid, tags)
+			res.snapshotTargets[vm.Node] = append(res.snapshotTargets[vm.Node], snapshotTarget{guestType: "qemu", name: name, vmid: vmid, tags: tags})
 		}
 	}
 	return res
 }
 
-func (c *Collector) collectQemuSnapshotMetrics(ch chan<- prometheus.Metric, nodeName, name string, vmid proxmox.IntOrString, tags string) {
+// collectQemuSnapshotMetrics returns the API request's error, if any, so the caller can tell whether the node is reachable
+func (c *Collector) collectQemuSnapshotMetrics(ch chan<- prometheus.Metric, nodeName, name string, vmid proxmox.IntOrString, tags string) error {
 	vmID, err := strconv.Atoi(string(vmid))
 	if err != nil {
 		logger.Logger.Error("failed converting VM ID for qemu snapshots", "node", nodeName, "vm_id", vmid, "error", err.Error())
-		return
+		return nil
 	}
 
 	snapshots, err := wrappedProxmox.GetQemuSnapshots(nodeName, vmID)
 	if err != nil {
 		logger.Logger.Error("failed making request to get qemu snapshots", "node", nodeName, "vm_id", vmid, "error", err.Error())
-		return
+		return err
 	}
 
 	snapshotCount := len(snapshots.Data) - 1 // subtract 1 because proxmox always has 1 "snapshot" that isn't rollback-able
@@ -89,4 +102,5 @@ func (c *Collector) collectQemuSnapshotMetrics(ch chan<- prometheus.Metric, node
 			ch <- prometheus.MustNewConstMetric(c.guestSnapshotAgeSeconds, prometheus.GaugeValue, float64(secondsAgo), nodeName, "qemu", name, string(vmid), tags, snapshot.Name)
 		}
 	}
+	return nil
 }

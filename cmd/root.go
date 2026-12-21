@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -37,7 +38,8 @@ var rootCmd = &cobra.Command{
 			strings.Split(viper.GetString("proxmox-endpoints"), ","),
 			tokenID,
 			token,
-			viper.GetBool("proxmox-api-insecure"))
+			viper.GetBool("proxmox-api-insecure"),
+			viper.GetDuration("proxmox-api-timeout"))
 		if err != nil {
 			log.Logger.Error(err.Error())
 			os.Exit(1)
@@ -88,6 +90,7 @@ func init() {
 	rootCmd.PersistentFlags().String("proxmox-token-id", "", "Proxmox API token ID (or file:///path for docker secrets)")
 	rootCmd.PersistentFlags().String("proxmox-token", "", "Proxmox API token (or file:///path for docker secrets)")
 	rootCmd.PersistentFlags().Bool("proxmox-api-insecure", false, "Whether or not this client should accept insecure connections to Proxmox (default: false)")
+	rootCmd.PersistentFlags().Duration("proxmox-api-timeout", 5*time.Second, "Timeout for each Proxmox API request. Keep it below your Prometheus scrape timeout")
 	rootCmd.PersistentFlags().Bool("enable-snapshot-metrics", true, "Enable to export Qemu/LXC snapshot metrics")
 
 	err := viper.BindPFlag("log-level", rootCmd.PersistentFlags().Lookup("log-level"))
@@ -127,6 +130,12 @@ func init() {
 	}
 
 	err = viper.BindPFlag("proxmox-api-insecure", rootCmd.PersistentFlags().Lookup("proxmox-api-insecure"))
+	if err != nil {
+		log.Logger.Error(err.Error())
+		os.Exit(1)
+	}
+
+	err = viper.BindPFlag("proxmox-api-timeout", rootCmd.PersistentFlags().Lookup("proxmox-api-timeout"))
 	if err != nil {
 		log.Logger.Error(err.Error())
 		os.Exit(1)

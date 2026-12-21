@@ -135,6 +135,7 @@ Flags:
   -h, --help                       help for proxmox-exporter
       --log-level string           The log-level for the application, can be one of info, warn, error, debug. (default "info")
       --proxmox-api-insecure       Whether or not this client should accept insecure connections to Proxmox (default: false)
+      --proxmox-api-timeout duration   Timeout for each Proxmox API request. Keep it below your Prometheus scrape timeout (default 5s)
       --proxmox-endpoints string   The Proxmox API endpoint, you can pass in multiple endpoints separated by commas (ex: https://localhost:8006/)
       --proxmox-token string       Proxmox API token
       --proxmox-token-id string    Proxmox API token ID
@@ -146,6 +147,7 @@ Or you can set the corresponding environment variables.
 ```bash
 PROXMOX_EXPORTER_LOG_LEVEL="info"
 PROXMOX_EXPORTER_PROXMOX_API_INSECURE=false
+PROXMOX_EXPORTER_PROXMOX_API_TIMEOUT=5s
 PROXMOX_EXPORTER_PROXMOX_ENDPOINTS="https://x:8006/,https://y:8006/,https://z:8006/"
 PROXMOX_EXPORTER_PROXMOX_TOKEN="redacted-token"
 PROXMOX_EXPORTER_PROXMOX_TOKEN_ID="redacted-token-id"
