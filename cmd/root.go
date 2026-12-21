@@ -23,10 +23,20 @@ var rootCmd = &cobra.Command{
 		log.Init(viper.GetString("log-level"))
 
 		// Initialize proxmox client package
-		err := proxmox.Init(
+		tokenID, err := resolveFileValue(viper.GetString("proxmox-token-id"))
+		if err != nil {
+			log.Logger.Error(err.Error())
+			os.Exit(1)
+		}
+		token, err := resolveFileValue(viper.GetString("proxmox-token"))
+		if err != nil {
+			log.Logger.Error(err.Error())
+			os.Exit(1)
+		}
+		err = proxmox.Init(
 			strings.Split(viper.GetString("proxmox-endpoints"), ","),
-			viper.GetString("proxmox-token-id"),
-			viper.GetString("proxmox-token"),
+			tokenID,
+			token,
 			viper.GetBool("proxmox-api-insecure"))
 		if err != nil {
 			log.Logger.Error(err.Error())
@@ -75,8 +85,8 @@ func init() {
 	rootCmd.PersistentFlags().String("server-addr", "0.0.0.0", "The address on which the exporter listens")
 	rootCmd.PersistentFlags().Uint16("server-port", 8080, "The port the metrics server binds to.")
 	rootCmd.PersistentFlags().String("proxmox-endpoints", "", "The Proxmox API endpoint, you can pass in multiple endpoints separated by commas (ex: https://localhost:8006/)")
-	rootCmd.PersistentFlags().String("proxmox-token-id", "", "Proxmox API token ID")
-	rootCmd.PersistentFlags().String("proxmox-token", "", "Proxmox API token")
+	rootCmd.PersistentFlags().String("proxmox-token-id", "", "Proxmox API token ID (or file:///path for docker secrets)")
+	rootCmd.PersistentFlags().String("proxmox-token", "", "Proxmox API token (or file:///path for docker secrets)")
 	rootCmd.PersistentFlags().Bool("proxmox-api-insecure", false, "Whether or not this client should accept insecure connections to Proxmox (default: false)")
 	rootCmd.PersistentFlags().Bool("enable-snapshot-metrics", true, "Enable to export Qemu/LXC snapshot metrics")
 
